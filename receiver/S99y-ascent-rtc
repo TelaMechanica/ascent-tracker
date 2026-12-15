@@ -1,0 +1,68 @@
+#!/bin/sh
+# MAX 19.2.17. The stock application restores Linux from a UTC+8 calendar.
+# Restore the PMIC only after that handoff, before later init scripts use rtc0.
+[ "${1:-}" = start ] || exit 0
+export LC_ALL=C TZ=UTC0
+
+pmic_is_at_reset() {
+    rtc=$(cat /sys/class/rtc/rtc0/since_epoch) || return 1
+    case "$rtc" in ''|*[!0-9]*) return 1 ;; esac
+    # First 24 hours after the RK817 calendar reset value, 2017-08-04 09:00 UTC.
+    [ "$rtc" -ge 1501837200 ] && [ "$rtc" -lt 1501923600 ]
+}
+
+external_agrees() {
+    # A combined read leaves calendar, alarm and control registers untouched.
+    [ ! -L /sys/bus/i2c/devices/1-0051/driver ] || return 1
+    if ls -l /proc/[0-9]*/fd/* 2>/dev/null | grep -q ' -> /dev/i2c-1$'; then
+        return 1
+    fi
+    bytes=$(/usr/sbin/i2ctransfer -y 1 w1@0x51 0x00 r9 2>/dev/null) || return 1
+    set -- $bytes
+    [ "$#" -eq 9 ] || return 1
+    for byte in "$@"; do
+        case "$byte" in 0x[0-9a-fA-F][0-9a-fA-F]) ;; *) return 1 ;; esac
+    done
+    [ "$(($1 & 32))" -eq 0 ] && [ "$(($3 & 128))" -eq 0 ] || return 1
+    # Compare packed BCD directly with formatted calendar fields. This handles
+    # minute, day and year boundaries and rejects invalid calendar encodings.
+    calendar=$(printf '%02x%02x%02x%02x%02x%02x' \
+        "$(($3 & 127))" "$(($4 & 127))" "$(($5 & 63))" \
+        "$(($6 & 63))" "$(($8 & 31))" "$9")
+    checked=$(date -u +%s) || return 1
+    [ "$checked" -ge 1767225600 ] && [ "$checked" -lt 2145916800 ] || return 1
+    for delta in 0 -1 1 -2 2; do
+        expected=$(busybox date -u -d "@$((checked + 28800 + delta))" '+%S%M%H%d%m%y') || return 1
+        [ "$calendar" != "$expected" ] || return 0
+    done
+    return 1
+}
+
+pmic_is_at_reset || exit 0
+case "$(cat /sys/class/rtc/rtc0/name)" in rk808-rtc*) ;; *) exit 0 ;; esac
+set -- $(pidof ar_ldy_gnd)
+[ "$#" -eq 1 ] || exit 0
+digest=$(sha256sum "/proc/$1/exe") || exit 0
+[ "${digest%% *}" = 3168957c0e259f4fe6ccc68c0752bef431c4a5e79e123252966bf0014ba71db0 ] || exit 0
+
+for attempt in 1 2 3 4 5; do
+    if external_agrees; then
+        pmic_is_at_reset || exit 0
+        now=$(date -u +%s) || exit 0
+        if [ "$now" -ge "$checked" ] && [ "$now" -le "$((checked + 2))" ]; then
+            if busybox hwclock -w -u -f /dev/rtc0; then
+                readback=$(cat /sys/class/rtc/rtc0/since_epoch)
+                now=$(date -u +%s)
+                case "$readback" in ''|*[!0-9]*) break ;; esac
+                if [ "$readback" -ge "$((now - 2))" ] && [ "$readback" -le "$((now + 2))" ]; then
+                    logger -t ascent-rtc 'Verified rtc0 against system UTC after vendor clock restore.'
+                    exit 0
+                fi
+            fi
+            break
+        fi
+    fi
+    [ "$attempt" -eq 5 ] || sleep 1
+done
+logger -t ascent-rtc 'Clock handoff unverified on this boot.'
+exit 0

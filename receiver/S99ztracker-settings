@@ -1,0 +1,43 @@
+#!/bin/sh
+set -eu
+umask 077
+root=/usrdata/ascent/widgets/tracker
+current="$root/station-settings/current"
+runtime=/tmp/ascent-tracker
+python="$root/python/bin/python3.11"
+pidfile="$runtime/settings.pid"
+mkdir -p -m 700 "$runtime"
+exec 9>"$runtime/station-lifecycle.lock"
+flock -x 9
+running() {
+    [ -f "$pidfile" ] || return 1
+    pid=$(cat "$pidfile")
+    case "$pid" in ''|*[!0-9]*) return 1;; esac
+    [ "$(readlink "/proc/$pid/exe")" = "$(readlink -f "$python")" ] &&
+        [ "$(tr '\000' '\n' < "/proc/$pid/cmdline" | sed -n '2p')" = "$current/host/station_supervisor.py" ] &&
+        [ "$(tr -cd '\000' < "/proc/$pid/cmdline" | wc -c)" -eq 2 ]
+}
+case "${1:-start}" in
+    start)
+        running && exit 0
+        [ -x "$python" ] && [ -r "$current/host/station_supervisor.py" ] || exit 1
+        export PYTHONHOME="$root/python" LD_LIBRARY_PATH="$root/python/lib"
+        export PYTHONDONTWRITEBYTECODE=1 PYTHONNOUSERSITE=1
+        PYTHONPATH="$root/deps"
+        for wheel in "$current"/wheels/*.whl; do PYTHONPATH="$PYTHONPATH:$wheel"; done
+        export PYTHONPATH
+        "$python" "$current/host/station_supervisor.py" </dev/null >"$runtime/settings.log" 2>&1 9>&- &
+        echo "$!" > "$pidfile"
+        ;;
+    stop)
+        if running; then
+            kill "$pid"
+            i=0
+            while running && [ "$i" -lt 75 ]; do sleep 1; i=$((i+1)); done
+            if running; then exit 1; fi
+        fi
+        rm -f "$pidfile"
+        ;;
+    status) running ;;
+    *) exit 2 ;;
+esac

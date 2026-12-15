@@ -1,0 +1,54 @@
+{
+  "firmware_source_commit": "cfaf50275fe91f20464d034de265b9710fd62eb0",
+  "host": "Windows x64",
+  "comparison": "Two separate output folders and fresh Arduino core caches using the same source and local toolchain inputs.",
+  "byte_identical": true,
+  "input_fingerprint_scope": "Tools use a file SHA-256. Directory fingerprints hash sorted lines of file SHA-256, two spaces, relative path, and newline. The installed inputs were fingerprinted during the repeat build. These are reference fingerprints for this environment.",
+  "inputs": {
+    "adafruit_busio": {
+      "files": 20,
+      "sha256": "ae0e0a860ac8fe32194364b6790f5a618fc17181d15904ef6a84cfb69664d68b"
+    },
+    "adafruit_gfx": {
+      "files": 75,
+      "sha256": "0718ffdf8d58b3d69246a5aecb69617066685266b7342a33739876c827b9cc9b"
+    },
+    "arduino_cli": {
+      "files": 1,
+      "sha256": "5b8ffb9122d6403bd2cc5f0f59a915e14d5a52a212acad142264e492017f0205"
+    },
+    "esp32_core": {
+      "files": 10000,
+      "sha256": "b7b7e3dd63bf8cf05de86f80d51cbfcc151d5b2ce031242d42c3e8ed645b2bce"
+    },
+    "esp32s3_gcc": {
+      "files": 1333,
+      "sha256": "ba453d9650208bc06f202c35e4cd6fdfdf5bafa6c53695e2160da4a5421985c5"
+    },
+    "esptool": {
+      "files": 1,
+      "sha256": "6ddb5919e7a913a232b0dae1d865a9cfa1482a9c9e2c478b7ba4c5f1bf170b81"
+    },
+    "gxepd2": {
+      "files": 415,
+      "sha256": "77499bd653bb6031164b3e4e6f712cf57ad5bf02dad3899ba2478e492199e0ab"
+    }
+  },
+  "candidate": {
+    "board": "CrowPanel DIE01021S",
+    "fqbn": "esp32:esp32:esp32s3:FlashMode=dio,FlashSize=8M,PSRAM=opi,PartitionScheme=default_8MB,CDCOnBoot=default",
+    "arduino_cli": "0.35.3",
+    "core": "2.0.14",
+    "esptool": "4.5.1",
+    "libraries": {
+      "GxEPD2": "1.6.5",
+      "Adafruit GFX Library": "1.11.9",
+      "Adafruit BusIO": "1.15.0"
+    },
+    "source_date_epoch": 1767225600,
+    "image": "Tracker-CrowPanel-candidate.bin",
+    "bytes": 809904,
+    "sha256": "85b8ae5f512dde01781dac17f7ed4f1a920cad6f1bbaa487f294aef39de2a180",
+    "flash_authorized": false
+  }
+}

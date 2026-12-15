@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tracker</title>
+<link rel="stylesheet" href="/tracker.css">
+<main>
+  <header>
+    <h1>TRACKER</h1>
+    <label for="view-theme">View theme</label>
+    <select id="view-theme">
+      <option value="night">Night</option>
+      <option value="day">Day</option>
+    </select>
+  </header>
+  <section id="station" hidden>
+    <h2>Receiver status</h2>
+    <dl>
+      <div><dt>Front panel → AAT ESP32-S3</dt><dd id="link">Checking…</dd></div>
+      <div><dt>Companion pairing (optional)</dt><dd id="pairing">Checking…</dd></div>
+      <div><dt>Source feed</dt><dd id="feed">Checking…</dd></div>
+    </dl>
+  </section>
+  <section>
+  <h2>Sources <span id="count"></span></h2>
+  <p id="status" role="status">Reading source feed…</p>
+  <table id="sources" hidden>
+    <thead><tr><th scope="col">Source</th><th scope="col">Type</th><th scope="col">Last seen</th></tr></thead>
+    <tbody></tbody>
+  </table>
+  </section>
+  <section aria-labelledby="home-heading">
+    <h2 id="home-heading">Tracker home elevation</h2>
+    <p>Set the elevation of the Crossbow location above mean sea level. Tracker uses it to calculate relative target altitude.</p>
+    <p id="home-saved" role="status">Checking the selected receiver…</p>
+    <fieldset id="home-controls" class="controls" disabled>
+      <label for="home-elevation">Home elevation</label>
+      <input id="home-elevation" type="number" step="any" required>
+      <label for="home-unit">Unit</label>
+      <select id="home-unit"><option value="m">Metres</option><option value="ft">Feet</option></select>
+      <button type="button" id="home-apply">Apply to receiver</button>
+    </fieldset>
+    <button type="button" id="home-refresh">Refresh receiver setting</button>
+    <p id="home-result" role="status"></p>
+  </section>
+  <section aria-labelledby="aat-heading">
+    <details><summary id="aat-heading">Optional ESP32-S3 companion tools</summary>
+    <div class="controls">
+      <label for="aat-target">Target</label>
+      <select id="aat-target">
+        <option value="CrowPanel DIE01021S">Elecrow CrowPanel DIE01021S (ESP32-S3)</option>
+      </select>
+      <label for="aat-theme">Display theme</label>
+      <select id="aat-theme">
+        <option value="dark">Dark</option>
+        <option value="light">Light</option>
+      </select>
+    </div>
+    <div id="aat-preview" data-theme="dark">Display preview</div>
+    <div id="aat-build" hidden>
+      <button type="button" id="aat-build-candidate">Build companion application</button>
+      <p id="aat-build-status" role="status"></p>
+    </div>
+    <form id="aat-flash" hidden>
+      <p>CrowPanel application <strong id="aat-image"></strong></p>
+      <fieldset class="controls">
+        <label for="aat-port">Serial port</label>
+        <input id="aat-port" name="port" pattern="[Cc][Oo][Mm][1-9][0-9]*" required>
+        <label for="aat-address">Approved board address</label>
+        <input id="aat-address" name="address" maxlength="17"
+               pattern="(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}" required>
+        <button type="submit">Flash CrowPanel application</button>
+      </fieldset>
+      <p id="aat-flash-status" role="status"></p>
+    </form>
+    </details>
+  </section>
+</main>
+<script src="/tracker.js" defer></script>
+</html>

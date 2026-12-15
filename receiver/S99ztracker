@@ -1,0 +1,82 @@
+#!/bin/sh
+set -eu
+root=/usrdata/ascent/widgets/tracker
+runtime=/tmp/ascent-tracker
+python=$root/python/bin/python3.11
+pid=$runtime/bridge.pid
+status=$runtime/status.json
+
+running() {
+    start-stop-daemon -K -t -p "$pid" -x "$python" >/dev/null 2>&1
+}
+
+case "${1:-start}" in
+    start)
+        mkdir -p -m 700 "$runtime"
+        exec 9>"$runtime/lifecycle.lock"
+        flock -x 9
+        running && exit 0
+        # The vendor updater and Tracker both use the panel UART.
+        for image in /ar8030soc/fw/esp_fw_*_*_*.bin; do
+            if [ -f "$image" ]; then
+                echo 'Tracker start deferred while a panel update is staged' >&2
+                exit 1
+            fi
+        done
+        # Restore UTC from the RTC on cold boot when possible. A failed
+        # restore must not block monotonic CRSF and MAVLink tracking.
+        if [ "$(date -u +%s)" -lt 1767225600 ]; then
+            busybox hwclock -s -u || true
+        fi
+        if [ "$(date -u +%s)" -lt 1767225600 ]; then
+            echo 'Tracker will start; CoT is unavailable until the clock is valid' >&2
+        fi
+        set --
+        if [ -f "$root/position.conf" ]; then
+            read -r home geoid crsf_datum extra < "$root/position.conf"
+            if [ -z "$home" ] || [ -z "$geoid" ] || [ -n "$extra" ] ||
+               { [ -n "$crsf_datum" ] && [ "$crsf_datum" != crsf-msl ]; }; then
+                echo 'Tracker position.conf requires home MSL, HAE minus MSL, and optional crsf-msl' >&2
+                exit 1
+            fi
+            if [ "$geoid" = egm96 ]; then
+                [ -r "$root/data/egm96_15.gtx" ] || { echo "Tracker geoid grid unavailable" >&2; exit 1; }
+                set -- --home-msl "$home" --geoid-grid "$root/data/egm96_15.gtx"
+            else
+                set -- --home-msl "$home" --hae-minus-msl "$geoid"
+            fi
+            # CRSF does not identify its altitude datum. Only opt in when the
+            # aircraft configuration establishes that its altitude is MSL.
+            [ "$crsf_datum" != crsf-msl ] || set -- "$@" --crsf-msl
+        fi
+        rm -f "$status"
+        export LD_LIBRARY_PATH="$root/python/lib"
+        export PYTHONHOME="$root/python" PYTHONPATH="$root/deps" PYTHONDONTWRITEBYTECODE=1
+        start-stop-daemon -S -b -m -p "$pid" -x "$python" -- \
+            "$root/host/receiver_ingress.py" --widget-status-json "$status" "$@" -- "$root/uart-session" 9>&-
+        ;;
+    stop)
+        [ -d "$runtime" ] || exit 0
+        exec 9>"$runtime/lifecycle.lock"
+        flock -x 9
+        if running; then
+            start-stop-daemon -K -p "$pid" -x "$python"
+            for attempt in 1 2 3 4 5; do
+                running || break
+                sleep 1
+            done
+            if running; then
+                echo 'Tracker did not stop' >&2
+                exit 1
+            fi
+        fi
+        rm -f "$pid" "$status"
+        ;;
+    status)
+        running && cat "$status"
+        ;;
+    *)
+        echo 'Usage: S99ztracker {start|stop|status}' >&2
+        exit 2
+        ;;
+esac
