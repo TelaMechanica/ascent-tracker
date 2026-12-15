@@ -13,10 +13,10 @@ def build(output):
     }, sort_keys=True).encode() + b'\n'
     manifest = {
         'schema': 'ascent.widget.v0',
-        'id': 'tracker',
+        'id': 'tracker-preview',
         'version': '0.1.0',
         'sdk': '0.1',
-        'display_name': 'ASCENT Tracker',
+        'display_name': 'ASCENT Tracker Preview',
         'capabilities': [],
         'files': {'view.json': hashlib.sha256(view).hexdigest()},
         'view': 'view.json',

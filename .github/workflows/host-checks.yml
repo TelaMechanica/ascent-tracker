@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           repository: TelaMechanica/ascent-control
-          ref: cdc37dc03a124464cc627bf08e238e1dfda45855
+          ref: b35210686877008e29b6b94312a6657a0ca45d43
           path: public-sdk
           persist-credentials: false
       - name: Verify shared SDK profile and hardware revisions

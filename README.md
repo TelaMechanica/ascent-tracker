@@ -24,7 +24,7 @@ scans, moves and loads/unloads it.
 
 ## Downloads
 
-- **SDK preview ZIP** — put this in the ASCENT Control Widgets folder and choose
+- **SDK preview ZIP** (`tracker-preview`, separate from the built-in Tracker ID) — put this in the ASCENT Control Widgets folder and choose
   **Rescan**. It uses the public Widget SDK 0.1 declarative schema. The catalog
   validates its metadata and text view.
 - **Standalone monitor ZIP** — extract it, then run
