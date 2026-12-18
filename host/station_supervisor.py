@@ -182,7 +182,7 @@ class Services:
 
     def step(self, wlan, ethernet, now):
         self.reap(now)
-        self.ensure('panel', [str(HERE / 'panel_station.py')], now)
+        self.ensure('panel', [str(HERE / 'tracker_fields.py')], now)
         for name, local in (('wlan0', wlan), ('eth0', ethernet)):
             args = [str(HERE / 'station_page.py'), '--interface', name, '--bind', str(local)] if local else None
             child = self.ensure(name, args, now)

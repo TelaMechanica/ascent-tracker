@@ -1,9 +1,9 @@
 # ASCENT Tracker
 
-Tracker discovers CRSF, CoT and MAVLink sources on Ascent VRX Max HF and WF.
+Tracker discovers CRSF, CoT and MAVLink sources on Ascent VRX Max HF and Ascent VRX Max WF.
 The desktop shows each source's name, protocol and last-seen age. Tracker
 starts independently with the stock display. Front Panel Manager in AC+
-owns display firmware, settings and optional port handoff. With a compatible
+owns display firmware and settings. With a compatible
 panel and Tracker running, the panel can show Tracker fields, adjust station
 MSL and forward data to a paired AAT ESP32-S3 companion. Loading Tracker
 does not install panel firmware.
@@ -61,6 +61,35 @@ The [RF tracking study and simulator](docs/dual-axis-rf-tracking.md) describe
 the Ascent VRX Max prototype and its offline evaluation. The standard receiver installer
 and desktop preview do not enable this prototype.
 
+## Independent panel integration
+
+The current source candidate leaves the panel UART to the front panel
+service. The station starts `tracker-ingress --no-panel` even when a
+legacy handoff file is present. Source discovery continues when the panel
+service stops. This change requires a complete widget upgrade. The released
+0.2.2 package lacks the independent data sockets described below.
+
+The receiver uses private Unix datagram sockets. The panel service binds
+`/tmp/ascent-panel/tracker.sock`. Tracker sends it each fresh 129-byte Track
+snapshot from `/tmp/ascent-tracker/panel-track.sock` without waiting for a
+reply or replaying missed snapshots. Discovery, delivery to the panel and
+forwarding to the companion require separate checks.
+
+The panel service sends 57-byte MSL1 requests from that same socket to
+`/tmp/ascent-tracker/panel-station.sock`. The station worker in
+`host/tracker_fields.py` answers elevation reads (1), revision-checked
+elevation saves (2) and source-feed liveness checks (8). A live feed (9)
+can have zero sources. Waiting (10) indicates that the feed is unavailable.
+The panel service owns receiver readings, layout and button assignments.
+Use the Wi-Fi editor or the panel to confirm that an elevation change
+appears in both editors and takes effect in the running station.
+
+## Standalone display references
+
+The following display components are excluded from the Tracker station
+package. They document earlier display behavior and support offline
+compatibility tests.
+
 ### Panel status without station settings
 
 The optional `--panel-only` mode of `host/panel_station.py` serves the
@@ -68,7 +97,7 @@ existing local panel socket using only the Python standard library. It reads
 the shared display layout or honors the panel's saved selectors. Only
 verified live receiver readings are returned. Tracker presence reports
 waiting, station elevation stays unavailable, and elevation reads and
-writes are ignored. The normal station invocation is unchanged.
+writes are ignored.
 
 This worker never opens the UART. It requires the existing exclusive bridge
 and shares its station lock with the full provider. Stop one provider before

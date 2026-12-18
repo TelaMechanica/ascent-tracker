@@ -27,4 +27,4 @@ if ! ln -s "$root/S99ztracker" "$hook"; then
     exit 1
 fi
 sync
-echo "Tracker installed. Start the service after confirming MAX panel firmware and UTC."
+echo "Tracker installed. Start the service to discover sources. CoT requires a valid UTC clock."

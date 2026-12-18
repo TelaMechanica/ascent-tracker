@@ -40,10 +40,11 @@ class OptionalPanel(unittest.TestCase):
         with self.request.open():
             self.assertEqual(self.launch(), '--no-panel')
 
-    def test_live_handoff_only(self):
+    def test_live_legacy_handoff_cannot_grant_tracker_ownership(self):
         self.request.write_text(self.token)
         with self.request.open():
-            self.assertEqual(self.launch(), 'lease')
+            self.assertEqual(self.launch(), '--no-panel')
+            self.assertFalse(self.lock.parent.exists())
             self.request.unlink()
             self.request.write_text(self.token)
             self.assertEqual(self.launch(), '--no-panel')

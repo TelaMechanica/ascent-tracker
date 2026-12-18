@@ -83,6 +83,9 @@ def test_hook_rtc_failure_restore_and_valid_clock():
                 path.chmod(0o700)
             local = script.replace('/usrdata/ascent/widgets/tracker', str(root / 'tracker'))
             local = local.replace('/tmp/ascent-tracker', str(root / 'run'))
+            # The panel service owns firmware updates independently.
+            (root / 'fw').mkdir()
+            (root / 'fw/esp_fw_1_19_0.bin').touch()
             local = local.replace('/ar8030soc/fw/', str(root / 'fw') + '/')
             env = {**os.environ, 'PATH': str(scripts) + os.pathsep + os.environ['PATH'],
                    'TEST_MARKER': str(root / 'started'), 'TEST_EPOCH': str(root / 'epoch'),

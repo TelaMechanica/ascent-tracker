@@ -67,13 +67,13 @@ class StationMslTest(unittest.TestCase):
         from threading import Thread
         from urllib.parse import urlencode
 
-        from panel_station import PanelSettings, GET, SET, STORED, CHANGED, SAVED, message, unpack
+        from tracker_fields import TrackerFields, GET, SET, STORED, CHANGED, SAVED, message, unpack
         from station_page import StationServer
         from test_station_page import Form
 
         self.config.write_bytes(b'10.00 -23.250 crsf-msl\n')
         self.run_bridge(10.0)
-        panel = PanelSettings(station.read_station, station.save_station)
+        panel = TrackerFields(station.read_station, station.save_station)
         server = StationServer('127.0.0.1', 0, interface='lo',
                                read=station.read_station, save=station.save_station)
         thread = Thread(target=server.serve_forever, kwargs={'poll_interval': .01})

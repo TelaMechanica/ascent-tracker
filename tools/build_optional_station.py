@@ -1,4 +1,4 @@
-"""Build the MAX HF/WF station with optional Front Panel Manager handoff."""
+"""Build the MAX HF/WF station with local Tracker field and source delivery."""
 import argparse
 from hashlib import sha256
 from pathlib import Path
@@ -30,7 +30,7 @@ def build(inputs, revision):
             'bridge', 'cot_xml', 'egm96_grid', 'receiver_ingress', 'tak_identity', 'widget_status'))
         files = {name: widget.git('show', f'{commit}:{name}') for name in names}
         view = home.build(home.ROOT, revision=station.DESKTOP)
-        return station.assemble('0.2.3-dev.1', commit, view, {
+        return station.assemble('0.2.3', commit, view, {
             'tracker-max-payload.tgz': widget.max_payload(runtime, ingress, files, grid),
             'settings.tgz': (root / 'settings.tgz').read_bytes(),
         }, True)

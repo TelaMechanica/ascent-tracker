@@ -16,13 +16,6 @@ case "${1:-start}" in
         exec 9>"$runtime/lifecycle.lock"
         flock -x 9
         running && exit 0
-        # The vendor updater and Tracker both use the panel UART.
-        for image in /ar8030soc/fw/esp_fw_*_*_*.bin; do
-            if [ -f "$image" ]; then
-                echo 'Tracker start deferred while a panel update is staged' >&2
-                exit 1
-            fi
-        done
         # Restore UTC from the RTC on cold boot when possible. A failed
         # restore must not block monotonic CRSF and MAVLink tracking.
         if [ "$(date -u +%s)" -lt 1767225600 ]; then

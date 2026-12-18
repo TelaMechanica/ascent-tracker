@@ -11,11 +11,24 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 import build_panel_uart_update as update
+import build_station_settings as station
 import build_tracker_widget as widget
 sys.path.pop(0)
 
 
 class ReceiverBuildTests(unittest.TestCase):
+    def test_station_inputs_use_only_the_field_worker(self):
+        self.assertIn('host/tracker_fields.py', station.FILES)
+        self.assertTrue({'host/panel_station.py', 'host/panel_status_session.py',
+                         'receiver/panel_status.c'}.isdisjoint(station.FILES))
+        supervisor = (ROOT / 'host/station_supervisor.py').read_text()
+        self.assertIn("'tracker_fields.py'", supervisor)
+        for name in ('receiver/uart-session', 'receiver/tracker_ingress.c',
+                     'receiver/S99ztracker', 'host/tracker_fields.py'):
+            text = (ROOT/name).read_text()
+            for path in ('/dev/ttyS0', '/tmp/esp', 'after-unload', 'panel-reply.sock'):
+                self.assertNotIn(path, text)
+
     def test_update_build_uses_only_the_selected_tree_and_pinned_helpers(self):
         revision = 'a' * 40
 
@@ -30,11 +43,20 @@ class ReceiverBuildTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, patch.object(update, 'git', git), \
                 patch.object(update, 'build_native', lambda p, *_: p.write_bytes(b'fixture')):
             output = Path(tmp) / 'candidate.tgz'
-            update.build(output, revision, 'fixture')
+            # A legacy in-place UART update cannot migrate the new
+            # launcher. Keep the old tool's pinned rejection intact.
+            with self.assertRaisesRegex(ValueError, 'Unsupported station bridge helper: receiver/S99ztracker'):
+                update.build(output, revision, 'fixture')
+            self.assertFalse(output.exists())
+            fixtures = {name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
+                        for name in ('receiver/S99ztracker', 'receiver/uart-session')}
+            with patch.dict(update.REQUIRED, fixtures):
+                update.build(output, revision, 'fixture')
             with tarfile.open(output) as package:
                 data = json.load(package.extractfile('manifest.json'))
                 self.assertEqual(data['required'], {
-                    k.removeprefix('receiver/'): v for k, v in update.REQUIRED.items()})
+                    k.removeprefix('receiver/'): v for k, v in
+                    {**update.REQUIRED, **fixtures}.items()})
                 self.assertEqual(set(data['files']), {'tracker-ingress', 'host/receiver_ingress.py'})
                 self.assertEqual(data['files']['tracker-ingress'], hashlib.sha256(b'fixture').hexdigest())
             with patch.dict(update.REQUIRED, {'receiver/S99ztracker': '0' * 64}):

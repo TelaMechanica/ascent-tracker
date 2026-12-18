@@ -1,7 +1,7 @@
-"""One requested C01 status session after an approved stock display handoff.
+"""One requested C01 session after an approved stock display handoff.
 
 The caller owns the lifecycle decision. No boot hook, installation, flashing,
-or automatic retry. Exit the session before changing Tracker or panel state.
+or automatic retry. Only a coordinator can coexist with a UART-free Tracker.
 """
 from contextlib import contextmanager
 import os
@@ -18,6 +18,8 @@ STOCK = Path('/ar8030soc/GlassesUI')
 STAGE = Path('/ar8030soc/fw')
 PROC = Path('/proc')
 TRACKER = Path('/usrdata/ascent/widgets/tracker')
+INIT = Path('/etc/init.d')
+TRACKER_RUNTIME = Path('/tmp/ascent-tracker')
 ABSENT = (
     TRACKER, Path('/etc/init.d/S99ztracker'), Path('/etc/init.d/S99ztracker-settings'),
     Path('/etc/init.d/.acplus-tracker-paused'), Path('/tmp/ascent-tracker/bridge.pid'),
@@ -26,7 +28,61 @@ ABSENT = (
 )
 
 
-def available():
+def _station_pid(name, script):
+    path = TRACKER_RUNTIME / name
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or not 1 <= info.st_size <= 12:
+        return None
+    pid = path.read_bytes().strip()
+    if not pid.isdigit() or pid.startswith(b'0'):
+        return None
+    proc = PROC / pid.decode('ascii')
+    if ((proc / 'exe').resolve(strict=True) != TRACKER / 'python/bin/python3.11'
+            or (proc / 'cmdline').read_bytes().split(b'\0')[1:2] != [os.fsencode(script)]):
+        return None
+    return pid
+
+
+def _uart_free_station():
+    """Check live roles under the install guard, independent of package version."""
+    run = TRACKER_RUNTIME
+    settings = TRACKER / 'station-settings/current'
+    state = run.lstat()
+    if (TRACKER.resolve(strict=True) != TRACKER or not stat.S_ISDIR(state.st_mode)
+            or state.st_uid != os.geteuid() or state.st_mode & 0o077
+            or not (TRACKER.parent / '.tracker-install.lock').is_file()
+            or not settings.resolve(strict=True).is_relative_to(TRACKER / 'station-settings')
+            or (INIT / 'S99ztracker-settings').readlink() != settings / 'receiver/S99ztracker-settings'
+            or not (INIT / 'S99ztracker-settings').is_file()
+            or not _station_pid('settings.pid', settings / 'host/station_supervisor.py')
+            or not stat.S_ISSOCK((run / 'panel-station.sock').lstat().st_mode)
+            or os.path.lexists(run / 'panel-reply.sock')):
+        return False
+    active = INIT / 'S99ztracker'
+    paused = INIT / '.acplus-tracker-paused'
+    running = os.path.lexists(active)
+    hook = active if running else paused
+    if (running == os.path.lexists(paused) or not hook.is_file()
+            or hook.readlink() != TRACKER / 'S99ztracker'):
+        return False
+    if subprocess.run(['pidof', 'esp_upgrade'], stdout=subprocess.DEVNULL).returncode != 1:
+        return False
+    ingress = subprocess.run(['pidof', 'tracker-ingress'], stdout=subprocess.PIPE)
+    if not running:
+        return ingress.returncode == 1 and not os.path.lexists(run / 'bridge.pid')
+    bridge = _station_pid('bridge.pid', TRACKER / 'host/receiver_ingress.py')
+    child = ingress.stdout.strip()
+    if not bridge or ingress.returncode or not child.isdigit() or child.startswith(b'0'):
+        return False
+    proc = PROC / child.decode('ascii')
+    exe = TRACKER / 'tracker-ingress'
+    return ((proc / 'exe').resolve(strict=True) == exe
+            and (proc / 'cmdline').read_bytes() == os.fsencode(exe) + b'\0--no-panel\0'
+            and [line.split() for line in (proc / 'status').read_bytes().splitlines()
+                 if line.startswith(b'PPid:')] == [[b'PPid:', bridge]])
+
+
+def available(*, coordinator=False):
     for parent in (TRACKER.parent, TRACKER.parent.parent):
         try:
             directory = parent.lstat()
@@ -34,8 +90,7 @@ def available():
             continue
         if not stat.S_ISDIR(directory.st_mode):
             return False
-    for item in (*ABSENT, TRACKER.parent / '.tracker-retired',
-                 TRACKER.parent / '.tracker-package-retired'):
+    for item in (TRACKER.parent / '.tracker-retired', TRACKER.parent / '.tracker-package-retired'):
         try:
             item.lstat()
         except FileNotFoundError:
@@ -43,6 +98,20 @@ def available():
         return False
     if STAGE.resolve(strict=True) != STAGE or any(p.name.startswith('esp_fw_') and
                                                  p.name.endswith('.bin') for p in STAGE.iterdir()):
+        return False
+    if coordinator:
+        if os.path.lexists(RUNTIME / 'after-unload'):
+            return False
+        if os.path.lexists(TRACKER):
+            try:
+                return _uart_free_station()
+            except (OSError, RuntimeError):
+                return False
+    for item in ABSENT:
+        try:
+            item.lstat()
+        except FileNotFoundError:
+            continue
         return False
     return subprocess.run(['pidof', 'tracker-ingress', 'esp_upgrade'],
                           stdout=subprocess.DEVNULL).returncode == 1
@@ -115,7 +184,9 @@ def installation_guard():
 
 
 @contextmanager
-def lease(enabled):
+def lease(enabled, *, coordinator=False):
+    if type(coordinator) is not bool:
+        raise ValueError('Invalid panel lease mode')
     if not enabled() or LOCK.parent.resolve(strict=True) != LOCK.parent:
         raise RuntimeError('Panel unavailable')
     descriptor = None
@@ -140,16 +211,17 @@ def lease(enabled):
 
     try:
         with installation_guard():
-            if not available():
+            if not available(coordinator=coordinator):
                 raise RuntimeError('Panel unavailable')
             original = stock_owner()
-            marker = f'panel-status-v1:{os.getpid()}:{original[0][0]}\n'.encode()
+            role = 'panel-service-v1' if coordinator else 'panel-status-v1'
+            marker = f'{role}:{os.getpid()}:{original[0][0]}\n'.encode()
             descriptor = os.open(LOCK, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
             written = os.write(descriptor, marker)
             if written != len(marker):
                 raise RuntimeError('Panel lease incomplete')
         wait_for(lambda: not owners(), 5)
-        if not retained() or not enabled() or not available():
+        if not retained() or not enabled() or not available(coordinator=coordinator):
             raise RuntimeError('Panel state changed')
         yield retained, handback_requested
         complete = True

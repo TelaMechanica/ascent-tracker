@@ -14,7 +14,7 @@ WHEELS = {
         '960d0fbb3ab5e8142b38a1a23a55b940aaa913ed6b28f0f472aa0e8fcb555964',
 }
 FILES = ('host/station_msl.py', 'host/station_page.py', 'host/station_supervisor.py',
-         'host/panel_station.py', 'receiver/S99ztracker-settings')
+         'host/tracker_fields.py', 'receiver/S99ztracker-settings')
 
 
 def build(output, wheels, revision):
@@ -22,7 +22,7 @@ def build(output, wheels, revision):
         return subprocess.check_output(['git', '-C', str(ROOT), *args])
     commit = git('rev-parse', '--verify', '--end-of-options', revision + '^{commit}').decode().strip()
     files = {name: git('show', f'{commit}:{name}') for name in FILES}
-    if b'from widget_status import' in files['host/panel_station.py']:
+    if b'from widget_status import' in files['host/tracker_fields.py']:
         files['host/widget_status.py'] = git('show', f'{commit}:host/widget_status.py')
     if b'from station_clock import' in files['host/station_page.py']:
         for name in ('host/station_clock.py', 'host/rtc/commission.sh'):

@@ -1,51 +1,5 @@
 #!/bin/sh
 set -eu
-# Only the Front Panel Manager can hand off a verified display. A running
-# station does not by itself establish a compatible panel or authorize UART.
-root=/usrdata/ascent/widgets/tracker
-request=/tmp/ascent-panel/after-unload
-approved_panel() (
-    test -f "$request" && test ! -L "$request" || return 1
-    test "$(readlink -f "$request")" = "$request" || return 1
-    exec 4<"$request"
-    token=/proc/self/fd/4
-    test "$token" -ef "$request" && test "$(wc -c < "$token")" -le 96 || return 1
-    line=$(cat "$token") || return 1
-    boot=$(cat /proc/sys/kernel/random/boot_id) || return 1
-    owner=${line##*:}
-    case "$owner" in ''|0*|*[!0-9]*) return 1;; esac
-    test "$line" = "panel-wait-v1:$boot:$owner" || return 1
-    for f in /proc/"$owner"/fd/*; do
-        if test "$f" -ef "$token" && test "$request" -ef "$token"; then return 0; fi
-    done
-    return 1
-)
-if ! approved_panel; then
-    exec "$root/tracker-ingress" --no-panel
-fi
-mkdir -p /tmp/esp
-( set -C; printf 'tracker:%s\n' "$$" > /tmp/esp/lock ) || exit 1
-release() {
-    if [ "$(cat /tmp/esp/lock 2>/dev/null)" = "tracker:$$" ]; then
-        rm -f /tmp/esp/lock
-    fi
-}
-trap release EXIT
-trap 'exit 1' HUP INT TERM
-i=0
-while [ "$i" -lt 50 ]; do
-    busy=0
-    for pid in $(pidof GlassesUI || true); do
-        if ls -l "/proc/$pid/fd" 2>/dev/null | grep -q ' -> /dev/ttyS0$'; then
-            busy=1
-        fi
-    done
-    if [ "$busy" -eq 0 ]; then
-        /usrdata/ascent/widgets/tracker/tracker-ingress
-        exit $?
-    fi
-    i=$((i+1))
-    sleep 0.1
-done
-echo 'GlassesUI did not release the panel UART' >&2
-exit 1
+# Preserve the installed hook name. Tracker never claims the display,
+# including when a legacy panel handoff is present during a restart.
+exec /usrdata/ascent/widgets/tracker/tracker-ingress --no-panel

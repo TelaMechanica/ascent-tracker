@@ -63,6 +63,9 @@ CANDIDATE_ASSETS = (('MAX portable Python runtime without external sitecustomize
 def candidate_assets(commit):
     source = git('show', f'{commit}:receiver/tracker_ingress.c')
     digest = sha256(source).hexdigest()
+    if digest == 'f4364b60a45b6d54163f733a488eeda7594e2a1faf3e36b657d7fe3345b248b1':
+        return (CANDIDATE_ASSETS[0], ('MAX source datagram adapter',
+                '10f823de700515d1d2ff683a5367b414c1efe887b345f96a9017fd450c4a8c8c'))
     if digest == '5249e4ed3b943b37c4819571f9649e79d6083761129c9bed19dcf6a7bb531f3d':
         return (CANDIDATE_ASSETS[0], ('MAX optional panel adapter',
                 '3f6be0fca699d82544912e84a3177882b0cfbe69d42afa8a056227e5c1ee672e'))

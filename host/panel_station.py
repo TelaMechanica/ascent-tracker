@@ -1,4 +1,4 @@
-"""Physical MAX panel station settings over the local Tracker UART adapter."""
+"""Standalone panel reference. Excluded from the Tracker station payload."""
 from collections import OrderedDict
 import hashlib
 import math
@@ -9,6 +9,7 @@ import socket
 import stat
 import struct
 import time
+from typing import NamedTuple
 import zlib
 
 # Little-endian, like the ESP32-S3. The revision is the opaque, full SHA-256
@@ -71,9 +72,9 @@ def _loopback(request):
     # One new loopback connection per sample keeps delayed replies from being
     # attributed to later requests. Bound the entire operation, including
     # fragmented reads, well inside the panel's one-second request window.
-    if request not in (STATUS_REQUEST, DEBUG_REQUEST):
+    if request not in (STATUS_REQUEST, DEBUG_REQUEST, POWER_SETTING_REQUEST):
         raise ValueError('Unsupported Ground read')
-    size = 319 if request == STATUS_REQUEST else 235
+    size = {STATUS_REQUEST: 319, DEBUG_REQUEST: 235, POWER_SETTING_REQUEST: 21}[request]
     deadline = time.monotonic() + 0.3
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.settimeout(0.3)
@@ -97,11 +98,31 @@ def read_ground_status():
     return decode_ground_status(_loopback(STATUS_REQUEST))
 
 
-# Fixed DEBUG read. Only the Ascent VRX Max HF 19.2.14 Ground binary is
-# qualified for this offset. A model string or matching response size alone
-# is insufficient. The power byte is an uncalibrated code, never milliwatts.
+# Fixed DEBUG read. The station and standalone panel each ship this file
+# alone. Keep the second pin and offsets aligned with ascent_rf_qos and
+# max_rf_rpc. The Ground executable and the RPC daemon have different hashes.
 DEBUG_REQUEST = bytes.fromhex('aa040000000100006b00000000000000003b00000000bb')
 GROUND_SHA256 = '313102f1bfdf3be77a90e2b6bb17eacd94431aeb40ccf54cdcf8c349038e0bef'
+MAX_19_2_17_GROUND_SHA256 = '3168957c0e259f4fe6ccc68c0752bef431c4a5e79e123252966bf0014ba71db0'
+# 19.2.17 Ground GET_CUR_POWER. Its one-byte selector is zero. The two
+# tables at 0x32b1e8 and 0x32b260 feed the dBm comparison at 0xa90a4.
+# Some hardware profiles subtract two before comparing (0xa9010).
+POWER_SETTING_REQUEST = bytes.fromhex('aa010000000100000800000000000000005d00bb')
+_TABLE_DBM = frozenset((11, 17, 19, 20, 24, 25, 27, 28, 30, 31, 32, 34, 37))
+_GROUND_SETTINGS_DBM = _TABLE_DBM | {value - 2 for value in _TABLE_DBM}
+
+
+class GroundRF(NamedTuple):
+    frequency_mhz: int | None
+    ground_tx_power_code: int | None
+
+
+def _linked_pair():
+    packet = _loopback(STATUS_REQUEST)
+    if decode_ground_status(packet)[0] is None:
+        return None
+    local, peer = packet[18 + 6:18 + 10], packet[18 + 254:18 + 258]
+    return (local, peer) if any(local) and any(peer) else None
 
 
 def _ground_identity():
@@ -117,7 +138,7 @@ def _ground_identity():
     return found[0] if len(found) == 1 else None
 
 
-def _decode_frequency(packet):
+def _decode_frequency(packet, *, tagged=False):
     if len(packet) != 235:
         return None
     header = packet[:18]
@@ -125,7 +146,8 @@ def _decode_frequency(packet):
     for byte in header[:17]:
         checksum ^= byte
     if (header[0] != 0xaa or int.from_bytes(header[1:5], 'little') != 216
-            or header[5:9] != DEBUG_REQUEST[5:9] or any(header[9:17])
+            or header[5:9] != DEBUG_REQUEST[5:9] or any(header[13:17])
+            or (not tagged and any(header[9:13]))
             or header[17] != checksum or packet[-1] != 0xbb):
         return None
     # Local Ground TX centre at +12 in kHz. Peer (+76) is a different
@@ -232,31 +254,82 @@ def read_field_layout():
 
 
 class PanelSettings:
-    def __init__(self, read_station, save_station, reporting=widget_reporting, radio=read_ground_status):
+    def __init__(self, read_station, save_station, reporting=widget_reporting, radio=read_ground_status,
+                 *, external_rf=False):
         self.read_station = read_station
         self.save_station = save_station
         self.reporting = reporting
         self.radio = radio
+        self.external_rf = external_rf
         self.replies = OrderedDict()
         self._ground = None
-        self._qualified = False
+        self._digest = None
 
-    def _frequency(self):
+    def _profile(self):
         identity = _ground_identity()
         if identity is None:
-            return None
+            return None, None
         if self._ground != identity:
             with identity[0].open('rb') as image:
                 info = os.fstat(image.fileno())
                 if identity[1:] != (info.st_dev, info.st_ino, info.st_size, info.st_ctime_ns):
-                    return None
+                    return None, None
                 digest = hashlib.file_digest(image, 'sha256').hexdigest()
-            self._qualified = digest == GROUND_SHA256
+            self._digest = digest if digest in (GROUND_SHA256, MAX_19_2_17_GROUND_SHA256) else None
             self._ground = identity
-        if not self._qualified or _ground_identity() != identity:
-            return None
+        if self._digest is None or _ground_identity() != identity:
+            return None, None
+        return identity, self._digest
+
+    def _sample(self, *, linked_row=False):
+        identity, digest = self._profile()
+        if identity is None:
+            return GroundRF(None, None)
+        modern = digest == MAX_19_2_17_GROUND_SHA256
+        # Preserve the original 19.2.14 row poll after its linked STATUS.
+        # The independent read and 19.2.17 require the same local and peer
+        # IDs on both sides of DEBUG. A response tag is opaque on 19.2.17.
+        bracket = modern or not linked_row
+        if bracket:
+            before = _linked_pair()
+            if before is None:
+                return GroundRF(None, None)
         packet = _loopback(DEBUG_REQUEST)
-        return _decode_frequency(packet) if _ground_identity() == identity else None
+        frequency = _decode_frequency(packet, tagged=modern)
+        if (frequency is None or (bracket and _linked_pair() != before)
+                or _ground_identity() != identity):
+            return GroundRF(None, None)
+        # Local 76-byte record, offset +10. Never infer watts or use peer power.
+        return GroundRF(frequency, packet[18 + 10] if modern else None)
+
+    def read_rf(self):
+        """One linked Ground observation. Neither field is cached across calls."""
+        try:
+            return self._sample()
+        except (OSError, ValueError):
+            return GroundRF(None, None)
+
+    def read_ground_tx_setting_dbm(self) -> int | None:
+        """Return the local configured TX setting, independent of link and DEBUG."""
+        try:
+            identity, digest = self._profile()
+            if digest != MAX_19_2_17_GROUND_SHA256:
+                return None
+            packet = _loopback(POWER_SETTING_REQUEST)
+            if (len(packet) != 21 or packet[:5] != b'\xaa\x02\x00\x00\x00'
+                    or packet[5:9] != POWER_SETTING_REQUEST[5:9] or any(packet[13:17])
+                    or packet[18] != 0 or packet[19] not in _GROUND_SETTINGS_DBM
+                    or packet[20] != 0xbb or _ground_identity() != identity):
+                return None
+            checksum = 0xff
+            for byte in packet[:17]:
+                checksum ^= byte
+            return packet[19] if packet[17] == checksum else None
+        except (OSError, ValueError):
+            return None
+
+    def _frequency(self):
+        return self._sample(linked_row=True).frequency_mhz
 
     def _rows(self, sequence, panel_layout=None):
         # Stateless polls never share the MSL write replay cache. Selectors
@@ -291,7 +364,7 @@ class PanelSettings:
                     if local or 5 in layout:
                         data[4] |= 1
                         data[5] = mcs
-                    if local or 7 in layout:
+                    if (local or 7 in layout) and not self.external_rf:
                         frequency = self._frequency()
                         if frequency is not None:
                             data[4] |= 4
@@ -398,7 +471,7 @@ def _panel_build():
 
 
 def _valid_options(options):
-    return (len(options) == 9 and all(v in (0, 2, 3, 4, 6, 10, 11) for v in options[:5])
+    return (len(options) == 9 and all(v in (0, 2, 3, 4, 6, 10, 11, 12, 13) for v in options[:5])
             and all(v < len(FIELD_IDS) for v in options[5:]))
 
 
